@@ -22,7 +22,7 @@ import os
 
 # 硅基流动 API 配置
 SILICONFLOW_API_KEY = os.getenv("SILICONFLOW_API_KEY", "")
-SILICONFLOW_BASE_URL = "https://api.siliconflow.cn/v1"
+SILICONFLOW_BASE_URL = os.getenv("SILICONFLOW_BASE_URL", "https://api.siliconflow.cn/v1")
 SILICONFLOW_MODEL = os.getenv("SILICONFLOW_MODEL", "deepseek-ai/DeepSeek-V3")
 SILICONFLOW_TIMEOUT = int(os.getenv("SILICONFLOW_TIMEOUT", "60"))
 
@@ -258,7 +258,8 @@ class GitHubTrendingCrawler:
         today_stars = 0
         if today_stars_element:
             today_stars_text = today_stars_element.get_text().strip()
-            if 'stars today' in today_stars_text:
+            # 日榜为 "stars today"，周榜/月榜为 "stars this week/month"
+            if re.search(r'stars (today|this week|this month)', today_stars_text):
                 today_stars = format_number(today_stars_text.split('stars')[0].strip())
 
         return {
@@ -575,6 +576,14 @@ class FeishuNotifier:
             log("飞书消息构建失败", "ERROR")
             return False
 
+        return self._deliver(data)
+
+    def send_card(self, card):
+        """直接发送已构建好的卡片（digest 模块使用）。"""
+        log("开始发送飞书消息...")
+        return self._deliver({"msg_type": "interactive", "card": card})
+
+    def _deliver(self, data):
         if not self.webhook_urls:
             log("未配置飞书推送目标", "ERROR")
             return False

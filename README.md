@@ -1,408 +1,146 @@
 # GitHub Trending 每日推送机器人
 
-🤖 自动获取 GitHub Trending 热门项目，使用 AI 智能分析，并通过飞书机器人推送日报。
+🤖 每天抓取 [GitHub Trending](https://github.com/trending)，去掉已经推送过的项目，按类别整理，用 AI 写中文简介，再追踪一批重点项目的新版本，最后以飞书卡片推送。
 
-## ✨ 功能特点
+## ✨ 功能
 
-- 📊 **每日热榜**：自动获取 GitHub Trending 当日热门项目
-- 🤖 **AI 分析**：使用硅基流动 AI（DeepSeek-V3）智能分析项目亮点
-- 🎨 **内容美化**：生成格式精美的 Markdown 内容，带编程语言 emoji
-- 📱 **飞书推送**：通过飞书机器人富文本卡片推送
-- ⏰ **定时任务**：支持 GitHub Actions 定时运行
-- 🔒 **安全配置**：所有敏感信息通过环境变量配置
+- **历史去重**：本地 SQLite 记录每天的榜单，项目分为三种状态
+  - 🆕 **新上榜**：从未推送过，完整展示
+  - ↩️ **回榜**：离榜超过 3 天后重新上榜，单独列出并注明上次在榜日期
+  - 🔁 **持续在榜**：已推送过，只用一行列出名称和"第 N 天"
+  - 日榜与上次完全相同时（GitHub Trending 偶尔会停止更新），卡片会给出提示
+- **周榜补充**：每天额外补充最多 8 个从未推送过的周榜项目，保证去重后仍有新内容
+- **AI 分类**：新上榜项目分为 AI 应用 / Agent、AI 编程工具、模型 / 训练 / 推理、开发工具、基础设施 / 安全、教程 / 资源、其他七类，按类展示
+- **新旧标签**：通过 GitHub API 补充元数据，标出 🆕 新项目（创建不足 30 天）、🕰 N 年老项目、🚀 N 天前发布某版本
+- **关注项目更新**：每天检查 [`watchlist.txt`](watchlist.txt) 中仓库的新正式版，AI 总结更新要点，重大更新标 🔥
+- **结果缓存**：同一项目只分析一次，持续在榜的项目不会重复调用模型
 
-## 📸 效果展示
-
-### 飞书推送效果
-- 精美的富文本卡片格式
-- 展示项目名称、星数、编程语言
-- AI 生成的中文描述和项目亮点
-- 编程语言 emoji 图标
-
-## 🚀 快速开始
-
-### 方式一：部署到 GitHub Actions（推荐）
-
-#### 1. Fork 项目
-
-点击右上角 "Fork" 按钮将项目复制到你的 GitHub 仓库。
-
-#### 2. 配置 Secrets
-
-##### 📍 操作步骤
-
-进入你 Fork 的仓库，依次点击：
-
-`Settings` → `Secrets and variables` → `Actions` → `New repository secret`
-
-##### 🔑 必需配置
-
-添加以下两个必需的 Secret：
-
-| Secret 名称 | 说明 | 获取方式 | 示例值 |
-|------------|------|---------|--------|
-| `SILICONFLOW_API_KEY` | 硅基流动 API Key | [硅基流动官网](https://siliconflow.cn) 注册获取 | `sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx` |
-| `FEISHU_WEBHOOK_URL` | 飞书机器人 Webhook URL | 飞书群聊添加自定义机器人获取 | `https://open.feishu.cn/open-apis/bot/v2/hook/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx` |
-
-**操作截图说明：**
-
-1. 点击 `New repository secret` 按钮
-2. 在 `Name` 输入框中输入 Secret 名称（例如：`SILICONFLOW_API_KEY`）
-3. 在 `Value` 输入框中粘贴对应的值
-4. 点击 `Add secret` 保存
-5. 重复上述步骤添加第二个 Secret
-
-##### ⚙️ 可选配置
-
-以下配置为可选，不配置将使用默认值：
-
-| Secret 名称 | 说明 | 默认值 | 可选值示例 |
-|------------|------|--------|-----------|
-| `FEISHU_EXTRA_WEBHOOK_URLS` | 额外飞书机器人 Webhook，可填写一个 URL，或用逗号/换行分隔多个 URL | 空（仅推送原机器人） | 在 Secret 中粘贴额外机器人的 URL |
-| `SILICONFLOW_MODEL` | AI 模型名称 | `deepseek-ai/DeepSeek-V3` | `deepseek-ai/DeepSeek-V3`、`Qwen/Qwen2.5-7B-Instruct` |
-| `SILICONFLOW_TIMEOUT` | API 超时时间（秒） | `60` | `30`、`60`、`120` |
-| `GITHUB_SINCE` | Trending 时间范围 | `daily` | `daily`（今日）、`weekly`（本周）、`monthly`（本月） |
-| `GITHUB_LANGUAGE` | 筛选编程语言 | `""`（所有语言） | `python`、`javascript`、`go`、`rust` 等 |
-| `REQUEST_TIMEOUT` | 请求超时时间（秒） | `30` | `30`、`60`、`90` |
-| `MAX_RETRIES` | 最大重试次数 | `5` | `3`、`5`、`10` |
-| `RETRY_DELAY` | 重试间隔（秒） | `5` | `3`、`5`、`10` |
-| `LOG_ENABLED` | 是否启用日志 | `true` | `true`、`false` |
-| `LOG_LEVEL` | 日志级别 | `INFO` | `DEBUG`、`INFO`、`WARNING`、`ERROR` |
-
-##### 多个飞书机器人接收同一份日报（可选）
-
-保留现有 `FEISHU_WEBHOOK_URL` Secret 不变，在同一仓库新增
-`FEISHU_EXTRA_WEBHOOK_URLS` Secret。值可以是一个额外 Webhook URL，
-也可以是多个 URL，用英文逗号或换行分隔；不要添加引号。
-工作流会将该 Secret 映射到同名环境变量，本地运行也可以设置此环境变量。
-不配置或留空时，仍然只向原机器人推送。
-
-程序会忽略每项前后的空白和空项，按“原机器人、额外机器人”的顺序去重。
-日报和消息卡片只生成一次，所有目标收到相同内容。
-每个目标都会独立尝试发送，即使前一个失败也继续发送后续目标；
-只要有一个目标失败，工作流最终就会失败。HTTP 成功后仍需飞书返回
-`StatusCode: 0` 或 `code: 0` 才视为成功。
-日志仅显示目标序号和成功/失败数量，不输出 Webhook URL、请求异常详情或服务端响应体。
-可按去重后的顺序对照 Secret 排查失败目标；重新运行会再次向所有目标发送。
-现有每天北京时间 8:00 的定时任务和手动触发入口保持不变。
-
-##### 📋 配置示例
-
-**示例 1：基础配置（仅必需项）**
+## 📸 卡片结构
 
 ```
-SILICONFLOW_API_KEY = sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-FEISHU_WEBHOOK_URL = https://open.feishu.cn/open-apis/bot/v2/hook/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+📊 GitHub 热榜日报 · 12-11
+🆕 新上榜 6　↩️ 回榜 1　🔁 持续在榜 8　🔔 关注更新 4
+
+🔔 关注项目更新
+🔥 dify 1.21.0　新增 MCP 接入、日志 CSV 导出；Agent 认证改为 fail-closed …
+▫️ claude-code v2.1.345　新增 /workflows 续跑中断的工作流 …
+
+🆕 新上榜
+🤖 AI 应用 / Agent
+1. owner/repo ⭐ 10.0k +800 今日 Python
+   🕰 2 年老项目 · 🚀 今天发布 v4.9.0
+   一句话简介
+   💡 亮点
+🧩 AI 编程工具
+2. …
+
+↩️ 回榜
+…
+🔁 持续在榜
+context-mode 第 3 天 · LangBot 第 3 天 · …
 ```
 
-**示例 2：筛选 Python 项目**
+## 🚀 本机部署（推荐）
 
-```
-SILICONFLOW_API_KEY = sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-FEISHU_WEBHOOK_URL = https://open.feishu.cn/open-apis/bot/v2/hook/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-GITHUB_LANGUAGE = python
-GITHUB_SINCE = daily
-```
-
-**示例 3：网络不稳定环境（增加超时和重试）**
-
-```
-SILICONFLOW_API_KEY = sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-FEISHU_WEBHOOK_URL = https://open.feishu.cn/open-apis/bot/v2/hook/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-REQUEST_TIMEOUT = 60
-MAX_RETRIES = 10
-RETRY_DELAY = 10
-```
-
-**示例 4：调试模式（启用详细日志）**
-
-```
-SILICONFLOW_API_KEY = sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-FEISHU_WEBHOOK_URL = https://open.feishu.cn/open-apis/bot/v2/hook/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-LOG_ENABLED = true
-LOG_LEVEL = DEBUG
-```
-
-**示例 5：完整配置（所有参数）**
-
-```
-SILICONFLOW_API_KEY = sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-FEISHU_WEBHOOK_URL = https://open.feishu.cn/open-apis/bot/v2/hook/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-SILICONFLOW_MODEL = deepseek-ai/DeepSeek-V3
-SILICONFLOW_TIMEOUT = 60
-GITHUB_SINCE = daily
-GITHUB_LANGUAGE = python
-REQUEST_TIMEOUT = 30
-MAX_RETRIES = 5
-RETRY_DELAY = 5
-LOG_ENABLED = true
-LOG_LEVEL = INFO
-```
-
-##### ⚠️ 注意事项
-
-1. **Secret 名称必须完全匹配**：区分大小写，不能有空格
-2. **复制时不要带引号**：直接粘贴值，不要包含 `""` 或 `''`
-3. **保存后无法查看完整值**：出于安全考虑，GitHub 只显示 Secret 的前几位字符
-4. **修改配置后立即生效**：下次运行时会自动使用新配置
-5. **定期更新密钥**：建议定期更换 API Key 和 Webhook URL 以提高安全性
-
-#### 3. 启用 GitHub Actions
-
-进入 `Settings` → `Actions` → `General` → `Actions permissions`
-
-选择 `Allow all actions and reusable workflows`
-
-#### 4. 手动测试
-
-进入 `Actions` 标签 → 选择 `GitHub Trending Bot` → 点击 `Run workflow`
-
-查看运行日志，确认是否成功。
-
-#### 5. 等待定时推送
-
-默认配置为每天北京时间 8:00 自动推送。
-
-### 方式二：本地运行
-
-#### 1. 安装依赖
+GitHub Actions 的定时任务在高峰期经常延迟数小时，而且没有持久存储，无法做历史去重。推荐在自己的服务器上用 cron 运行。
 
 ```bash
-pip install -r requirements.txt
+git clone https://github.com/KissFeng/GitHubTrendingBot-Feishu.git
+cd GitHubTrendingBot-Feishu
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
 ```
 
-#### 2. 配置环境变量
+创建 `.env`（已在 `.gitignore` 中，建议 `chmod 600 .env`）：
 
-**Windows PowerShell:**
-```powershell
-$env:SILICONFLOW_API_KEY="your_api_key_here"
-$env:FEISHU_WEBHOOK_URL="your_webhook_url_here"
-```
-
-**Linux/Mac:**
-```bash
-export SILICONFLOW_API_KEY="your_api_key_here"
-export FEISHU_WEBHOOK_URL="your_webhook_url_here"
-```
-
-或者创建 `.env` 文件：
 ```env
-SILICONFLOW_API_KEY=your_api_key_here
-FEISHU_WEBHOOK_URL=your_webhook_url_here
+FEISHU_WEBHOOK_URL=https://open.feishu.cn/open-apis/bot/v2/hook/xxxxxxxx
+SILICONFLOW_API_KEY=sk-xxxxxxxx
+# 可选：任意 OpenAI 兼容接口
+SILICONFLOW_BASE_URL=https://api.siliconflow.cn/v1
+SILICONFLOW_MODEL=deepseek-ai/DeepSeek-V3
+SILICONFLOW_TIMEOUT=120
+# 可选：GitHub API token。不填时 run.sh 会尝试 `gh auth token`；
+# 免认证每小时只有 60 次请求，可能不够用。只读权限即可。
+# GITHUB_TOKEN=github_pat_xxxxxxxx
 ```
 
-#### 3. 运行程序
+先预览，确认无误后再正式推送：
 
 ```bash
-python github_trending_bot.py
+./run.sh --force --dry-run   # 打印卡片内容，不推送、不写历史
+./run.sh --force             # 立即推送
 ```
 
-## ⚙️ 配置说明
+添加定时任务（`crontab -e`）。`run.sh` 内部只在**北京时间 08 点**才真正执行，所以无论服务器在哪个时区，只要让 cron 在对应时刻前后触发即可。以太平洋时间的服务器为例，同时兼容冬令时和夏令时：
 
-### 基础配置
-
-#### 获取硅基流动 API Key
-
-1. 访问 [硅基流动官网](https://siliconflow.cn)
-2. 注册/登录账号
-3. 进入控制台 → API Keys
-4. 创建新的 API Key
-
-#### 获取飞书 Webhook URL
-
-1. 在飞书群聊中添加自定义机器人
-2. 获取 Webhook URL
-3. 可选：设置安全设置（关键词、IP 白名单等）
-
-### 高级配置
-
-#### 自定义推送时间
-
-编辑 `.github/workflows/github-trending-bot.yml`：
-
-```yaml
-schedule:
-  - cron: '0 0 * * *'  # 每天 UTC 0:00（北京时间 8:00）
+```cron
+0 16,17 * * * /path/to/GitHubTrendingBot-Feishu/run.sh
 ```
 
-常用时间配置：
-- 每天北京时间 8:00：`cron: '0 0 * * *'`
-- 每天北京时间 9:00：`cron: '0 1 * * *'`
-- 每天北京时间 12:00：`cron: '0 4 * * *'`
-- 每天北京时间 20:00：`cron: '0 12 * * *'`
-- 每小时运行一次：`cron: '0 * * * *'`
-- 每天工作日 9:00：`cron: '0 1 * * 1-5'`
+服务器本身就是北京时间的话，写 `0 8 * * * /path/to/run.sh` 即可。
 
-#### 筛选特定编程语言
+运行日志在 `logs/bot.log`，最近一次的卡片 JSON 在 `logs/last_card.json`，历史库在 `data/history.db`。
 
-添加 Secret：`GITHUB_LANGUAGE = "python"`
+## ⚙️ 配置
 
-支持的语言：Python、JavaScript、TypeScript、Java、Go、Rust、C++、PHP、Ruby 等
+| 环境变量 | 说明 | 默认值 |
+|---|---|---|
+| `FEISHU_WEBHOOK_URL` | 飞书机器人 Webhook（必填） | — |
+| `FEISHU_EXTRA_WEBHOOK_URLS` | 额外的 Webhook，逗号或换行分隔，所有目标收到相同内容 | 空 |
+| `SILICONFLOW_API_KEY` | 模型 API Key（必填） | — |
+| `SILICONFLOW_BASE_URL` | OpenAI 兼容接口地址 | `https://api.siliconflow.cn/v1` |
+| `SILICONFLOW_MODEL` | 模型名称 | `deepseek-ai/DeepSeek-V3` |
+| `SILICONFLOW_TIMEOUT` | 模型请求超时（秒） | `60` |
+| `GITHUB_TOKEN` | GitHub API token，用于读取仓库信息和 release | 空 |
+| `DIGEST_DB` | 历史库路径 | `data/history.db` |
+| `REQUEST_TIMEOUT` / `MAX_RETRIES` / `RETRY_DELAY` | 抓取 Trending 的超时与重试 | `30` / `5` / `5` |
+| `LOG_ENABLED` / `LOG_LEVEL` | 日志开关与级别 | `true` / `INFO` |
 
-#### 调整热榜时间范围
+可调整的常量都在 `digest.py` 顶部，例如回榜间隔 `RETURN_GAP_DAYS`、周榜补充数量 `MAX_WEEKLY_NEW` 和分类定义 `CATEGORIES`。
 
-添加 Secret：`GITHUB_SINCE = "weekly"`
+### 关注清单
 
-可选值：
-- `daily` - 今日热榜
-- `weekly` - 本周热榜
-- `monthly` - 本月热榜
+编辑 [`watchlist.txt`](watchlist.txt)，每行一个仓库，可以附带一个 tag 正则，只关注匹配的版本（适合一个仓库发布多个包的情况）：
 
-## 📦 项目结构
-
-```
-8-github热榜日推送/
-├── .github/
-│   └── workflows/
-│       └── github-trending-bot.yml  # GitHub Actions 配置
-├── github_trending_bot.py           # 主程序
-├── requirements.txt                 # Python 依赖
-├── .gitignore                       # Git 忽略文件
-├── README.md                        # 项目文档
-└── DEPLOYMENT.md                    # 部署指南
+```text
+anthropics/claude-code
+langchain-ai/deepagents       ^deepagents==
 ```
 
-## 🔧 技术栈
+预发布版本，以及 tag 中带 nightly / alpha / beta / rc / preview / canary / dev 的版本会被自动忽略。同一仓库一天内的多个版本合并成一行。如果版本说明里没有具体内容（例如只有提交统计），只列出版本号。
 
-- **爬虫**：requests + BeautifulSoup4
-- **AI 分析**：OpenAI SDK（硅基流动 API）
-- **消息推送**：飞书机器人 Webhook API
-- **自动化**：GitHub Actions
+### 导入历史
 
-## 📝 配置案例
-
-### 案例 1：推送 Python 项目每日热榜
-
-配置 Secrets：
-```
-SILICONFLOW_API_KEY=sk-xxxxx
-FEISHU_WEBHOOK_URL=https://open.feishu.cn/...
-GITHUB_LANGUAGE=python
-GITHUB_SINCE=daily
-```
-
-### 案例 2：推送每周所有语言热榜
-
-配置 Secrets：
-```
-SILICONFLOW_API_KEY=sk-xxxxx
-FEISHU_WEBHOOK_URL=https://open.feishu.cn/...
-GITHUB_SINCE=weekly
-```
-
-### 案例 3：自定义推送时间（每天 20:00）
-
-修改 `.github/workflows/github-trending-bot.yml`：
-```yaml
-schedule:
-  - cron: '0 12 * * *'  # 每天 UTC 12:00（北京时间 20:00）
-```
-
-### 案例 4：增加重试次数和超时时间
-
-配置 Secrets：
-```
-REQUEST_TIMEOUT=60
-MAX_RETRIES=10
-RETRY_DELAY=10
-```
-
-## 🐛 常见问题
-
-### 1. 定时任务不运行
-
-**解决方案：**
-- 检查 cron 表达式是否正确
-- 确认 GitHub Actions 已启用
-- 查看运行日志是否有错误
-
-### 2. 环境变量配置错误
-
-**错误信息：**
-```
-未配置 SILICONFLOW_API_KEY 环境变量
-未配置 FEISHU_WEBHOOK_URL 环境变量
-```
-
-**解决方案：**
-- 确认必需的 Secrets 已配置
-- 检查 Secret 名称是否拼写正确（区分大小写）
-- 查看 Actions 日志中的环境变量验证信息
-
-### 3. 爬取失败
-
-**错误信息：**
-```
-请求超时（尝试 1/5）
-连接失败（尝试 2/5）
-```
-
-**解决方案：**
-- 检查网络连接
-- 调整 `REQUEST_TIMEOUT` 和 `MAX_RETRIES` 参数
-- 查看是否为临时网络问题
-
-### 4. AI 分析失败
-
-**错误信息：**
-```
-项目分析失败 xxx：API 请求失败
-```
-
-**解决方案：**
-- 检查 `SILICONFLOW_API_KEY` 是否正确
-- 确认 API 账户余额充足
-- 检查模型名称是否正确
-
-### 5. 飞书推送失败
-
-**错误信息：**
-```
-飞书目标 1 发送失败：业务状态未成功
-```
-
-**解决方案：**
-- 检查 `FEISHU_WEBHOOK_URL` 是否正确
-- 配置了额外机器人时，按去重后的顺序检查失败序号对应的 URL
-- 确认飞书机器人配置正常
-- 检查是否设置了关键词验证
-
-## 📊 监控和日志
-
-### 查看 GitHub Actions 日志
-
-1. 进入仓库 `Actions` 标签
-2. 点击对应的工作流运行记录
-3. 查看每个步骤的详细日志
-
-### 日志级别
-
-- `DEBUG` - 详细调试信息
-- `INFO` - 一般信息（默认）
-- `WARNING` - 警告信息
-- `ERROR` - 错误信息
-
-## 🤝 贡献
-
-本地验证推送逻辑：
+首次部署时可以导入已有的推送记录，避免第一天把所有项目都当作新上榜。文件每行格式为 `日期 repo1 repo2 ...`：
 
 ```bash
-python -m pip install -r requirements.txt
-python -m unittest discover -s tests -v
+.venv/bin/python digest.py --seed-file history.txt
 ```
 
-测试使用占位地址和模拟 HTTP/AI/爬虫响应，禁止真实网络请求，不需要配置任何 Secret。
+## 🗂 项目结构
 
-欢迎提交 Issue 和 Pull Request！
+```
+├── digest.py               # 日报主流程：去重、分类、关注更新、卡片
+├── github_trending_bot.py  # Trending 爬虫、飞书推送（及旧版单文件流程）
+├── watchlist.txt           # 关注清单
+├── run.sh                  # cron 入口：加载 .env，按北京时间判断是否执行
+├── tests/                  # 离线单元测试
+└── .github/workflows/      # 旧版 GitHub Actions 工作流
+```
+
+## 🕰 GitHub Actions（旧方式）
+
+`.github/workflows/github-trending-bot.yml` 仍然保留，运行的是旧版单文件流程 `github_trending_bot.py`：只推送当日热榜前 10 个项目，没有去重、分类和关注更新。在仓库 Secrets 中配置 `SILICONFLOW_API_KEY` 和 `FEISHU_WEBHOOK_URL`，然后在 Actions 页面启用工作流即可使用。注意 GitHub 的定时触发可能延迟数小时。
+
+## 🧪 测试
+
+```bash
+.venv/bin/python -m unittest discover -s tests -v
+```
+
+测试全部离线运行，屏蔽真实网络请求，不需要任何密钥。
 
 ## 📄 许可证
 
 MIT License
-
-## 📮 联系方式
-
-如有问题，请提交 Issue。
-
----
-
-⭐ 如果这个项目对你有帮助，请给个 Star！
